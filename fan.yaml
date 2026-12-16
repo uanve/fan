@@ -1,0 +1,187 @@
+# ESP32-C3 Super Mini replacing the fan's Tuya WBR2 WiFi board (ESPHome, local control).
+# The ESP is soldered in the fan: NEVER connect USB. Update/logs over WiFi only:
+#   esphome run fan.yaml --device fan.local --no-logs
+#   esphome logs fan.yaml --device fan.local
+# Note: the fan's MCU never answers heartbeats ("Initialization failed at init_state 0"
+# is expected), but it obeys datapoint commands and reports every change.
+# If commands stop working, power-cycle the fan (that fixed it on 2026-12-16).
+
+substitutions:
+  # The AC service on Render (no trailing slash) and this ESP's ID there.
+  service_url: "https://ac-controller-sf6x.onrender.com"
+  service_device_id: "fan"
+
+esphome:
+  name: fan
+  friendly_name: Fan
+  on_boot:
+    priority: -100
+    then:
+      - delay: 5s
+      # Ask the MCU for all datapoints so the web page shows the real state at boot.
+      # (Its "init" never finishes: it ignores heartbeats, but obeys datapoint commands.)
+      - uart.write: { id: tuya_uart, data: [0x55, 0xAA, 0x00, 0x08, 0x00, 0x00, 0x07] }
+
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG          # tuya datapoint updates are logged at DEBUG
+
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+    encryption:
+      key: !secret api_key
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  output_power: 8.5dB   # works around the Super Mini's poor antenna match
+  ap:                   # fallback hotspot if it can't join your WiFi;
+    ssid: "Fan Fallback" # once it's inside the fan, there's no USB to fix it
+    password: !secret ap_password
+
+captive_portal:
+
+# Control page at http://fan.local
+web_server:
+  version: 3
+  js_include: fan_ui.js   # custom fan page (replaces the generic ESPHome UI)
+  js_url: ""
+  css_url: ""
+
+# Change WiFi any time without reflashing:
+#  - Phone over Bluetooth: open https://www.improv-wifi.com in Chrome (Android/desktop)
+#    or use the Home Assistant app, pick "fan", enter the new network.
+#  - Or if it can't reach its saved network, after ~1 min it opens the
+#    "Fan Fallback" hotspot; join it and a page opens to pick a new network.
+# Credentials set either way are stored on the ESP and survive reboots.
+esp32_ble:
+
+improv_ble:
+  authorizer: none
+
+uart:
+  id: tuya_uart
+  tx_pin: GPIO4         # wire to the main board's "RX"
+  rx_pin: GPIO3         # wire to the main board's "TX"
+  baud_rate: 9600
+  rx_buffer_size: 1024  # the service poll blocks the loop ~1 s per TLS request
+
+tuya:
+  id: tuya_mcu
+  uart_id: tuya_uart
+
+fan:
+  - platform: tuya
+    id: ceiling_fan
+    name: Fan
+    switch_datapoint: 60
+    speed_datapoint: 62     # integer, MCU reported 3
+    speed_count: 6          # remote has speeds 1-6
+
+light:
+  - platform: tuya
+    id: fan_light
+    name: Light
+    switch_datapoint: 20
+    dimmer_datapoint: 22    # MCU reported 1000 = full
+    min_value: 10
+    max_value: 1000
+    color_temperature_datapoint: 23
+    color_temperature_max_value: 1000
+    cold_white_color_temperature: 6500 K
+    warm_white_color_temperature: 2700 K
+    color_temperature_invert: true  # remote: yellow=0, grey=500, blue=1000
+
+# Direction (remote's centre wind/sun-snowflake button). Exposed as a select because
+# the web API can't set fan direction. Which value is summer is a guess.
+# Note: setting it makes the fan's MCU start the motor without reporting DP60.
+select:
+  - platform: tuya
+    id: fan_direction
+    name: Direction
+    enum_datapoint: 63
+    options:
+      0: Summer
+      1: Winter
+
+# Raw status query, in case the page shows a stale state.
+button:
+  - platform: template
+    name: "Refresh state"
+    on_press:
+      - uart.write: { id: tuya_uart, data: [0x55, 0xAA, 0x00, 0x08, 0x00, 0x00, 0x07] }
+
+# Remote control through the AC service on Render (same pattern as the AC's ESP):
+# the ESP polls the service over HTTPS, so nothing on the home network is exposed.
+# Each poll reports the current state and picks up commands queued from the web page.
+# The room links this ESP in its settings ("Fan ESP") by service_device_id.
+http_request:
+  timeout: 6s
+  watchdog_timeout: 15s
+  verify_ssl: true       # ESP-IDF certificate bundle
+
+interval:
+  - interval: 3s
+    then:
+      - if:
+          condition:
+            wifi.connected:
+          then:
+            - http_request.get:
+                url: !lambda |-
+                  auto &f = *id(ceiling_fan);
+                  auto &l = id(fan_light)->current_values;
+                  auto dir = id(fan_direction)->current_option();
+                  char q[200];
+                  snprintf(q, sizeof(q),
+                           "/api/fan/device/poll?device_id=%s&fan=%d&speed=%d&light=%d&bri=%d&ct=%d&dir=%s",
+                           "${service_device_id}", f.state ? 1 : 0, f.speed, l.is_on() ? 1 : 0,
+                           (int) roundf(l.get_brightness() * 100.0f), (int) roundf(l.get_color_temperature()),
+                           dir.empty() ? "" : dir.c_str());
+                  return std::string("${service_url}") + q;
+                request_headers:
+                  X-Api-Token: !secret service_token
+                capture_response: true
+                max_response_buffer_size: 512
+                on_response:
+                  then:
+                    - lambda: |-
+                        if (response->status_code != 200) {
+                          ESP_LOGW("service", "Poll failed: HTTP %d %s", response->status_code, body.c_str());
+                          return;
+                        }
+                        json::parse_json(body, [](JsonObject root) -> bool {
+                          if (!(root["cmd"] | false)) return true;
+                          ESP_LOGI("service", "Command from service");
+                          if (!root["fan"].isNull() || !root["speed"].isNull()) {
+                            auto call = id(ceiling_fan)->make_call();
+                            if (!root["fan"].isNull()) call.set_state(root["fan"].as<bool>());
+                            if (!root["speed"].isNull()) call.set_speed(root["speed"].as<int>());
+                            call.perform();
+                          }
+                          if (!root["light"].isNull() || !root["bri"].isNull() || !root["ct"].isNull()) {
+                            auto call = id(fan_light)->make_call();
+                            if (!root["light"].isNull()) call.set_state(root["light"].as<bool>());
+                            if (!root["bri"].isNull()) call.set_brightness(root["bri"].as<int>() / 100.0f);
+                            if (!root["ct"].isNull()) call.set_color_temperature(root["ct"].as<float>());
+                            call.perform();
+                          }
+                          if (!root["dir"].isNull()) {
+                            id(fan_direction)->make_call().set_option(root["dir"].as<const char *>()).perform();
+                          }
+                          return true;
+                        });
+                on_error:
+                  then:
+                    - logger.log:
+                        level: WARN
+                        tag: service
+                        format: "Poll failed: service unreachable"
