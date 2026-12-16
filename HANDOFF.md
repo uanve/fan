@@ -13,7 +13,7 @@ The 433 MHz remote is handled by the fan's own MCU and still works.
   - update: `~/.esphome-venv/bin/esphome run fan.yaml --device fan.local --no-logs`
   - logs:   `~/.esphome-venv/bin/esphome logs fan.yaml --device fan.local`
 - Device: fan.local / 192.168.1.145, WiFi RSSI about -71 dB, web page at http://fan.local (web_server v3).
-- Config: esp-idf, output_power 8.5dB, fallback AP "Fan Fallback" + captive_portal, improv_ble,
+- Config: esp-idf, output_power 8.5dB, fallback AP "Fan Fallback" + captive_portal (improv_ble removed 2026-12-17 to free RAM),
   api + ota with encryption, uart debug (direction BOTH), tuya component.
 - UART: tx_pin GPIO4, rx_pin GPIO3, 9600 baud (pins swapped in software; see below).
 - First build takes about 20 min; adding new components triggers a near-full IDF rebuild.

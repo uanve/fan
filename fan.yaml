@@ -33,6 +33,9 @@ logger:
 api:
   encryption:
     key: !secret api_key
+  # Default 15min: reboots when no Home Assistant is connected. There is none here,
+  # so it rebooted every 15 min (and the fan board beeped). Off.
+  reboot_timeout: 0s
 
 ota:
   - platform: esphome
@@ -56,16 +59,10 @@ web_server:
   js_url: ""
   css_url: ""
 
-# Change WiFi any time without reflashing:
-#  - Phone over Bluetooth: open https://www.improv-wifi.com in Chrome (Android/desktop)
-#    or use the Home Assistant app, pick "fan", enter the new network.
-#  - Or if it can't reach its saved network, after ~1 min it opens the
-#    "Fan Fallback" hotspot; join it and a page opens to pick a new network.
-# Credentials set either way are stored on the ESP and survive reboots.
-esp32_ble:
-
-improv_ble:
-  authorizer: none
+# Change WiFi any time without reflashing: if it can't reach its saved network,
+# after ~1 min it opens the "Fan Fallback" hotspot; join it and a page opens to pick
+# a new network (stored on the ESP, survives reboots).
+# (Bluetooth/Improv setup was removed to free RAM for the HTTPS polling.)
 
 uart:
   id: tuya_uart
@@ -185,3 +182,21 @@ interval:
                         level: WARN
                         tag: service
                         format: "Poll failed: service unreachable"
+
+# Diagnostics: why the ESP last restarted, and free memory (shown on fan.local).
+debug:
+  update_interval: 30s
+
+text_sensor:
+  - platform: debug
+    reset_reason:
+      name: "Reset reason"
+
+sensor:
+  - platform: debug
+    free:
+      name: "Free heap"
+    block:
+      name: "Largest free block"
+  - platform: uptime
+    name: "Uptime"

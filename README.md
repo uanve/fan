@@ -27,6 +27,11 @@ The first build is slow on the Pi (up to ~20 min).
 - `Initialization failed at init_state 0` in the logs is **expected**: the fan's controller never
   answers heartbeats, but it obeys commands and reports every change.
 - If commands stop working: unplug the fan for a few seconds and plug it back in.
+- Fan board beeping at random: the ESP restarting (each restart re-announces the network state to
+  the fan's MCU). `api: reboot_timeout: 0s` stops ESPHome's restart every 15 min when no Home
+  Assistant is connected. "Reset reason" / "Free heap" sensors (debug component) show why it restarted:
+  `curl http://fan.local/text_sensor/Reset%20reason`
+- WiFi change: no Bluetooth (removed to save RAM); use the "Fan Fallback" hotspot.
 
 ## Datapoints (Tuya)
 
