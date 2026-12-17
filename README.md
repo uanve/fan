@@ -38,7 +38,7 @@ The first build is slow on the Pi (up to ~20 min).
 | DP | What | Values |
 |----|------|--------|
 | 20 | Light on/off | bool |
-| 22 | Brightness | 10–1000 (remote dimmer steps ~155) |
+| 22 | Brightness | 100–1000 (MCU raises lower values to 100; remote dimmer steps ~155) |
 | 23 | Colour | 0 yellow/warm, 500 grey/neutral, 1000 blue/cool |
 | 60 | Fan on/off | bool |
 | 62 | Fan speed | 1–6 |

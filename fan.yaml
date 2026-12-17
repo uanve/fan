@@ -89,7 +89,7 @@ light:
     name: Light
     switch_datapoint: 20
     dimmer_datapoint: 22    # MCU reported 1000 = full
-    min_value: 10
+    min_value: 100           # MCU clamps anything lower up to 100
     max_value: 1000
     color_temperature_datapoint: 23
     color_temperature_max_value: 1000
